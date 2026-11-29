@@ -260,6 +260,23 @@ jobs:
       - name: Build site
         run: hugo --gc --minify --cleanDestinationDir
 
+      - name: Version service worker
+        shell: bash
+        env:
+          SW_VERSION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          : "${SW_VERSION:?Missing GitHub commit SHA}"
+          if ! grep -q '__SW_VERSION__' public/sw.js; then
+            echo "::error::SW version placeholder missing from public/sw.js."
+            exit 1
+          fi
+          sed -i "s/__SW_VERSION__/${SW_VERSION}/g" public/sw.js
+          if grep -q '__SW_VERSION__' public/sw.js; then
+            echo "::error::SW version placeholder remains after replacement."
+            exit 1
+          fi
+
       - name: Minify static JS/CSS
         shell: bash
         run: |
