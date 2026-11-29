@@ -1,9 +1,8 @@
-// Bump VERSION whenever files under static/ change, since those are served
-// without content hashes and would otherwise stay stale in client caches.
-const VERSION = "v4";
+// CI replaces this placeholder so each deployed build gets fresh cache names.
+const VERSION = "__SW_VERSION__";
 const PAGE_CACHE = `pages-${VERSION}`;
 const ASSET_CACHE = `assets-${VERSION}`;
-const OFFLINE_FALLBACK = "/";
+const OFFLINE_FALLBACKS = ["/", "/zh/"];
 const ASSET_EXT =
   /\.(?:css|js|json|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|webmanifest)$/;
 // Same-origin 200 responses are the only ones that carry a complete asset
@@ -12,7 +11,14 @@ const ASSET_EXT =
 const isCacheable = (response) =>
   response.status === 200 && response.type === "basic";
 
-self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches
+      .open(PAGE_CACHE)
+      .then((cache) => cache.addAll(OFFLINE_FALLBACKS))
+      .then(() => self.skipWaiting())
+  );
+});
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -56,10 +62,13 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() =>
-          caches
+        .catch(() => {
+          const path = new URL(request.url).pathname;
+          const fallback =
+            path === "/zh" || path.startsWith("/zh/") ? "/zh/" : "/";
+          return caches
             .match(request)
-            .then((cached) => cached || caches.match(OFFLINE_FALLBACK))
+            .then((cached) => cached || caches.match(fallback))
             .then(
               (fallback) =>
                 fallback ||
@@ -67,8 +76,8 @@ self.addEventListener("fetch", (event) => {
                   status: 503,
                   headers: { "Content-Type": "text/plain; charset=utf-8" },
                 })
-            )
-        )
+            );
+        })
     );
     return;
   }
