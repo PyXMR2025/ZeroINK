@@ -130,6 +130,7 @@ enableGitInfo = true
   ShowBreadCrumbs = true
   ShowCodeCopyButtons = true
   ShowRssButtonInSectionTermList = true
+  ShowFullTextinRSS = true
   UseHugoToc = true
 
   disableSpecial1stPost = false
