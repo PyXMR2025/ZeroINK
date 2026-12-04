@@ -167,6 +167,11 @@ enableGitInfo = true
     url = "https://hackerone.com/ohyijia"
 
   [[params.socialIcons]]
+    name = "stacker"
+    title = "Stacker News"
+    url = "https://stacker.news/ohyijia"
+
+  [[params.socialIcons]]
     name = "rss"
     url = "https://blog.zjackie.ink/index.xml"
 
