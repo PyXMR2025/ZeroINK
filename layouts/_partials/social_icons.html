@@ -1,0 +1,18 @@
+{{- /*
+  Overrides PaperMod's social_icons.html so the RSS icon points to the
+  current language's feed instead of a shared absolute URL.
+*/ -}}
+<div class="social-icons" {{ with .align}}align="{{.}}" {{- end }}>
+    {{- range site.Params.socialIcons }}
+    {{- $url := trim .url " " }}
+    {{- if eq (lower .name) "rss" }}
+        {{- with site.Home.OutputFormats.Get "RSS" }}
+            {{- $url = .RelPermalink }}
+        {{- end }}
+    {{- end }}
+    <a href="{{ $url | safeURL }}" target="_blank" rel="noopener noreferrer me"
+        title="{{ (.title | default .name) | title }}">
+        {{ partial "svg.html" . }}
+    </a>
+    {{- end }}
+</div>
