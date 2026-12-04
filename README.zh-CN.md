@@ -32,37 +32,9 @@
 
 ## 支持与赞助
 
-如果您觉得这个博客对您有帮助，或者喜欢这里的内容，欢迎考虑支持我的工作！您的赞助将帮助维持基础设施的运转，并为未来的开源项目提供动力。
+如果这个博客对你有帮助，或是这里的文字让你有所收获，欢迎支持我的工作。你的赞助将用于维持域名等基础设施的运转，并支持我持续投入开源项目。
 
-**比特币 (BTC)**:
-
-```text
-bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk
-```
-
-**PGP 签名验证** (点击展开)
-<details>
-<summary>查看 PGP 签名</summary>
-
-```text
------BEGIN PGP SIGNED MESSAGE-----
-Hash: SHA512
-
-bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk
------BEGIN PGP SIGNATURE-----
-
-iHUEARYKAB0WIQQTplea0vauG7PFc++wm9vs48gNGQUCat9xvwAKCRCwm9vs48gN
-GdoDAP9Thkjy0HjY+7PIta56ySt4PWXlrzirUlZgdQ8Z42LH8QEAuEIkVX94LiWY
-SZY8BGnrKXhNVqjIpQHJ+4mXAYB7IQo=
-=eDbG
------END PGP SIGNATURE-----
-```
-
-</details>
-
-**通过 trocador.app 赞助**:
-
-[bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk](https://trocador.app/anonpay/?ticker_to=btc&network_to=Mainnet&address=bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk&donation=True&simple_mode=False&amount=0.01&name=Jackie&description=%5B+Jackie+%5D+%211x0%21+%5B+Thanks+%5D&email=pyxmr2025@openenet.cn&bgcolor=00000000&direct=True)
+👉 [前往 Stacker News 赞助](https://stacker.news/ohyijia)
 
 ## 开源协议
 
