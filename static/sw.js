@@ -9,7 +9,11 @@ const ASSET_EXT =
 // body; never persist 204/206/3xx, error responses, or opaque cross-origin
 // responses as if they were the real file.
 const isCacheable = (response) =>
-  response.status === 200 && response.type === "basic";
+  response.status === 200 &&
+  response.type === "basic" &&
+  // A redirected 200 (e.g. /zh -> /zh/) is not the canonical response and
+  // cannot safely serve offline navigations in every browser.
+  !response.redirected;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
