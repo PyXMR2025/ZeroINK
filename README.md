@@ -36,42 +36,15 @@ To run this blog locally, you need **Hugo (Extended edition)** installed.
 
 ## Support & Donate
 
-If you find this blog helpful or enjoy the content, consider supporting my work! Your contributions help keep the infrastructure running and fuel future open-source projects.
+If you find this blog helpful or the writing here rewarding, consider supporting my work. Your contributions help keep the domain and other infrastructure running, and let me keep investing in open-source projects.
 
-**Bitcoin (BTC)**:
-
-```text
-bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk
-```
-
-<details>
-<summary><b>PGP Signature Verification</b> (Click to expand)</summary>
-
-```text
------BEGIN PGP SIGNED MESSAGE-----
-Hash: SHA512
-
-bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk
------BEGIN PGP SIGNATURE-----
-
-iHUEARYKAB0WIQQTplea0vauG7PFc++wm9vs48gNGQUCat9xvwAKCRCwm9vs48gN
-GdoDAP9Thkjy0HjY+7PIta56ySt4PWXlrzirUlZgdQ8Z42LH8QEAuEIkVX94LiWY
-SZY8BGnrKXhNVqjIpQHJ+4mXAYB7IQo=
-=eDbG
------END PGP SIGNATURE-----
-```
-
-</details>
-
-**trocador.app**:
-
-[bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk](https://trocador.app/anonpay/?ticker_to=btc&network_to=Mainnet&address=bc1pyhjz2ene2m88pwv8k4v3ql72c4pqqrvdvq8w75x2f0whzhf699aq2pl7yk&donation=True&simple_mode=False&amount=0.01&name=Jackie&description=%5B+Jackie+%5D+%211x0%21+%5B+Thanks+%5D&email=pyxmr2025@openenet.cn&bgcolor=00000000&direct=True)
+👉 [Donate via Stacker News](https://stacker.news/ohyijia)
 
 ## License
 
 This project uses a **Dual License** approach to protect both the code and the content:
 
-- **Code & Infrastructure**: The build scripts, configuration files, and custom code are licensed under the [MIT License](LICENSE).
+- **Code & Infrastructure**: The build scripts, configuration files, and custom code are licensed under the [MIT License](https://opensource.org/licenses/MIT).
 - **Blog Content**: All original blog posts, articles, and media content (located in the `/content` directory) are licensed under the [Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ---
