@@ -6,7 +6,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="mobile-web-app-capable" content="yes">
-{{- if eq site.Params.env "production" }}
+{{- $buildID := getenv "HUGO_BUILD_ID" }}
+{{- with $buildID }}
+<meta name="build-id" content="{{ . }}">
+{{- end }}
+{{- if and (eq site.Params.env "production") (not hugo.IsServer) }}
 <script>
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {

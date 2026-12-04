@@ -258,6 +258,10 @@ jobs:
           extended: true
 
       - name: Build site
+        env:
+          # Exposed in <meta name="build-id"> so the purge job can verify the
+          # deployed output deterministically instead of guessing by timestamps.
+          HUGO_BUILD_ID: ${{ github.sha }}
         run: hugo --gc --minify --cleanDestinationDir
 
       - name: Version service worker
@@ -437,9 +441,11 @@ jobs:
             rel="${f#content/}"
             name="${rel##*/}"
 
-            lang=""
+            # prefix always ends with a slash so "$base${prefix}" is the
+            # homepage and no path can ever start with a double slash.
+            prefix="/"
             case "$name" in
-              *.zh.md) lang="zh/"; name="${name%.zh.md}" ;;
+              *.zh.md) prefix="/zh/"; name="${name%.zh.md}" ;;
               *.en.md) name="${name%.en.md}" ;;
               *.md)    name="${name%.md}" ;;
               *) continue ;;
@@ -450,20 +456,20 @@ jobs:
 
             if [ "$rel" = "${rel#*/}" ]; then
               # Root-level page: content/archives.md → /archives/
-              url="$base/${lang}${slug:-$name}/"
+              url="$base${prefix}${slug:-$name}/"
             else
               section="${rel%%/*}"
               if [ "$name" = "_index" ]; then
-                url="$base/${lang}${section}/"
+                url="$base${prefix}${section}/"
               else
                 if [ "$name" = "index" ]; then
                   name="${rel%/*}"
                   name="${name##*/}"
                 fi
-                url="$base/${lang}${section}/${slug:-$name}/"
+                url="$base${prefix}${section}/${slug:-$name}/"
                 # Section list and home pages embed this post, so they changed too.
-                urls+=("$base/${lang}${section}/")
-                urls+=("$base/${lang}/")
+                urls+=("$base${prefix}${section}/")
+                urls+=("$base${prefix}")
               fi
             fi
 
@@ -521,33 +527,30 @@ jobs:
       group: gh-pages-purge
       cancel-in-progress: false
     steps:
-      - name: Wait for gh-pages build
+      - name: Wait for deployed build
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
+          EXPECTED_BUILD_ID: ${{ github.sha }}
+          BASE_URL: https://blog.zjackie.ink
         run: |
-          baseline=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          echo "Waiting for a Pages build finished after $baseline ..."
-          baseline_ts=$(( $(date -u -d "$baseline" +%s) - 60 ))   # small clock-skew tolerance
+          set +e
+          set -uo pipefail
+
+          echo "Waiting for ${BASE_URL} to serve build ${EXPECTED_BUILD_ID} ..."
           deadline=$((SECONDS + 600))   # 10 min timeout
           while true; do
-            if build=$(gh api "repos/${REPO}/pages/builds/latest" --jq '{status, updated_at}' 2>/dev/null); then
-              status=$(jq -r '.status' <<< "$build")
-              updated_at=$(jq -r '.updated_at' <<< "$build")
-              updated_ts=$(date -u -d "$updated_at" +%s)
-              echo "Pages build: status=$status updated_at=$updated_at"
-              if [ "$status" = "built" ] && [ "$updated_ts" -ge "$baseline_ts" ]; then
-                echo "gh-pages build finished."
-                exit 0
-              fi
-            else
-              echo "::warning::Pages builds API unavailable, falling back to a fixed wait."
-              sleep 60
+            # A unique query string bypasses cached HTML, so a match proves the
+            # newly deployed build is actually live and this run's purge targets it.
+            html=$(curl -sS --max-time 20 \
+              -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
+              "${BASE_URL}/?__build=${RANDOM}" 2>/dev/null || true)
+            # Hugo's minifier may drop attribute quotes, so allow both forms.
+            if grep -Eq "name=\"?build-id\"?[^>]*content=\"?${EXPECTED_BUILD_ID}\"?" <<< "$html"; then
+              echo "Build ${EXPECTED_BUILD_ID} is live."
               exit 0
             fi
-            if [ $SECONDS -ge $deadline ]; then
-              echo "::warning::Timed out waiting for the Pages build, continuing anyway."
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning::Timed out waiting for build ${EXPECTED_BUILD_ID}; continuing anyway."
               exit 0
             fi
             sleep 15
@@ -602,7 +605,16 @@ jobs:
             fi
           done < <(find public -type f -name '*.html' -print0)
 
-          # 2. Static files changed since the last successful main push run.
+          # 2. Generated XML/JSON/plain-text artifacts (RSS, sitemap, search
+          # index, web manifest, llms.txt). These are build output, not static
+          # files, so they change on nearly every post and must not stay cached.
+          while IFS= read -r -d '' f; do
+            urls+=("$BASE_URL/${f#public/}")
+          done < <(find public -type f \( \
+            -name '*.xml' -o -name '*.json' -o -name '*.webmanifest' -o -name 'llms.txt' \
+          \) -print0)
+
+          # 3. Static files changed since the last successful main push run.
           # A cumulative range covers every commit even if pending runs were
           # replaced; deleted and renamed paths must be purged too.
           prev=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?status=success&branch=main&event=push&per_page=1" \
