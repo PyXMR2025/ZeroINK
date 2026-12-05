@@ -1,6 +1,6 @@
 {
-  "name": "ZeroINK",
-  "short_name": "ZINK",
+  "name": {{ site.Title | jsonify }},
+  "short_name": {{ site.Title | jsonify }},
   "description": {{ site.Params.description | jsonify }},
   "id": {{ site.Home.RelPermalink | jsonify }},
   "start_url": {{ site.Home.RelPermalink | jsonify }},
