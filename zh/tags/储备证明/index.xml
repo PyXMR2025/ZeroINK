@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>储备证明 on ZeroINK</title><link>https://blog.zjackie.ink/zh/tags/%E5%82%A8%E5%A4%87%E8%AF%81%E6%98%8E/</link><description>Recent content in 储备证明 on ZeroINK</description><image><title>ZeroINK</title><url>https://blog.zjackie.ink/images/default/og-default.png</url><link>https://blog.zjackie.ink/images/default/og-default.png</link></image><generator>Hugo</generator><language>zh-cn</language><copyright>Copyright © 2026 Jackie · Content licensed under CC BY-SA 4.0</copyright><lastBuildDate>Sat, 14 Nov 2026 23:38:09 +0800</lastBuildDate><atom:link href="https://blog.zjackie.ink/zh/tags/%E5%82%A8%E5%A4%87%E8%AF%81%E6%98%8E/index.xml" rel="self" type="application/rss+xml"/><item><title>储备证明（Proof of Reserves）是怎么运行的</title><link>https://blog.zjackie.ink/zh/share/proof-of-reserves/</link><pubDate>Mon, 02 Nov 2026 00:30:00 +0800</pubDate><guid>https://blog.zjackie.ink/zh/share/proof-of-reserves/</guid><description>从技术角度拆解 PoR：冻结负债快照、负债 Merkle 承诺、储备地址签名，以及用户、审计方、公众各自能验证什么，并分析 PoR 存在的信任假设与常见造假手法，帮助读者判断一份储备证明是否可信。</description><content:encoded><![CDATA[<p>多数交易所的<strong>储备证明</strong>页面，本质上只是一串钱包地址加一个绿色对勾。那只是容易的一半。真正的问题是：托管方能否证明自己控制的资产，至少等于所有用户余额之和，同时又不公开每个人的余额？</p>
+<p>一份完整的 PoR 由两个独立的部分组成：</p>
+<ol>
+<li><strong>资产证明</strong>：托管方确实控制这些地址，并且资产是自由的——不是借来的、抵押出去的或已贷出的。</li>
+<li><strong>负债证明</strong>：公布的总负债等于所有用户余额之和，且每个用户都能验证自己的余额被包含在内。</li>
+</ol>
+<p>只有两者同时成立，<code>资产 ≥ 负债</code> 才有意义。</p>
+<h2 id="拍下负债快照">拍下负债快照</h2>
+<p>在固定的区块高度 <code>h</code>（或时间点）冻结账户数据库。所有构成用户债权的账户都必须纳入：现货、杠杆、合约盈亏、理财、待提现、内部账户。负余额要净额处理，衍生品负债需要明确的盯市规则。这一步几乎没有密码学，却最容易出错：漏掉一类账户，整份证明就是假的。</p>
+<h2 id="把每个余额承诺成叶子">把每个余额承诺成叶子</h2>
+<p>对账户 <code>i</code>：</p>
+<div class="highlight"><div style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;">
+<table style="border-spacing:0;padding:0;margin:0;border:0;"><tr><td style="vertical-align:top;padding:0;margin:0;border:0;">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code><span style="white-space:pre;-webkit-user-select:none;user-select:none;margin-right:0.4em;padding:0 0.4em 0 0.4em;color:#7f7f7f" id="hl-0-1"><a style="outline:none;text-decoration:none;color:inherit" href="#hl-0-1">1</a>
+</span></code></pre></td>
+<td style="vertical-align:top;padding:0;margin:0;border:0;;width:100%">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>leaf_i = H(&#34;leaf&#34; || user_id_i || salt_i || balance_i)
+</span></span></code></pre></td></tr></table>
+</div>
+</div><ul>
+<li><code>salt_i</code> 每个用户唯一且私密。没有它，任何人都能对已知余额做哈希暴破，从而枚举账户。</li>
+<li><code>H</code> 使用抗碰撞哈希，例如 SHA-256 或 Keccak-256。</li>
+<li>域分隔（<code>&quot;leaf&quot;</code> 与 <code>&quot;node&quot;</code>）防止把内部节点伪装成叶子进行第二原像攻击。</li>
+</ul>
+<p>相邻叶子两两哈希、逐层向上，最后公布 Merkle 根 <code>R</code>。树的构造必须无歧义：固定的左右顺序，明确奇数节点的处理规则（上移，或与零叶子哈希）。歧义会带来重复叶子攻击和树形攻击。</p>
+<p><code>n</code> 个账户的树深度为 <code>ceil(log2 n)</code>；一百万账户的包含证明大约只有 20 个哈希。</p>
+<h2 id="公布根分发证明">公布根，分发证明</h2>
+<p>运营方对 <code>(R, h, total_liabilities)</code> 签名。每个用户拿到 <code>(balance, salt, user_id, sibling path)</code>，自己重算叶子、沿路径向上折叠，再与签名根比对。任何一个叶子变化，经过它的所有路径都会变化。</p>
+<p>这证明的是<strong>包含性</strong>：<strong>我的余额在这个承诺集合里</strong>。它本身不证明集合包含所有用户，也不证明公布的总数是真实求和。那是另外两个命题。</p>
+<h2 id="证明资产">证明资产</h2>
+<p>资产侧是另一套流程：</p>
+<ul>
+<li>公布持有储备的地址。</li>
+<li>每个地址用私钥对一条挑战消息签名，避免<strong>抄一份地址列表</strong>冒充所有权。</li>
+<li>在负债快照所用的同一个区块高度 <code>h</code> 读取余额。</li>
+</ul>
+<p>资产总和必须覆盖负债，但<strong>控制地址</strong>不等于<strong>资产无负担</strong>。已经贷出、作为抵押品、参与质押，或存放在第三方托管处的币，可能仍显示在交易所控制的链上地址里，但它们不是自由储备。链下法币和应收款通常不在多数 PoR 的范围内。</p>
+<h2 id="各方到底能验证什么">各方到底能验证什么</h2>
+<table>
+	<thead>
+			<tr>
+					<th>主体</th>
+					<th>可验证内容</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>用户</td>
+					<td>叶子哈希、Merkle 路径、签名根 → 自己的余额被包含</td>
+			</tr>
+			<tr>
+					<td>审计方</td>
+					<td>根、地址签名、数据库对账、总负债、账户类型完整性</td>
+			</tr>
+			<tr>
+					<td>公众</td>
+					<td>根签名、时间戳、地址控制权、资产与负债总额</td>
+			</tr>
+	</tbody>
+</table>
+<p>用户无法验证总额；公众无法验证<strong>没有账户被遗漏</strong>。这个缺口是结构性的。</p>
+<h2 id="por-会在哪里失效">PoR 会在哪里失效</h2>
+<ul>
+<li><strong>借储备 / 窗口粉饰</strong>：快照前借币、快照后归还。时点证明与资不抵债并不矛盾。</li>
+<li><strong>负债不完整</strong>：隐藏账户、未披露的负余额、衍生品敞口、待提现、内部做市账户。</li>
+<li><strong>资产有负担</strong>：已抵押或已贷出的资产仍然显示在链上。</li>
+<li><strong>时间错配</strong>：资产取高度 <code>h</code>，负债取另一个时间。</li>
+<li><strong>承诺构造薄弱</strong>：无盐 → 可枚举；无域分隔 → 可伪造证明；树形有歧义 → 重复叶子。</li>
+<li><strong>依赖审计方</strong>：鉴证（attestation）的可信度取决于审计范围和独立性。</li>
+<li><strong>证明过期</strong>：半年前的根说明不了今天。</li>
+</ul>
+<h2 id="更强的方案">更强的方案</h2>
+<p><strong>zk-PoR / 偿付能力证明</strong>。不公布每个叶子，而是用隐藏承诺（例如 Pedersen）对余额承诺，再给出零知识证明：所有被承诺的余额之和等于公布总额，且每个余额非负（区间证明）。这能隐藏个体余额，在某些设计中不再需要给每个用户发 Merkle 路径，并且把“总额”密码学地绑定住，而不是相信运营方自己算的加法。但完整性难题仍在：除非能检查数据库，否则任何证明都无法证明“某个账户没有被排除”。</p>
+<p><strong>持续证明</strong>。更频繁地更新签名根、在链上公开储备地址、随机抽查用户，能压缩窗口粉饰的时间窗，但不能消除它。</p>
+<h2 id="币安的-por-实践">币安的 PoR 实践</h2>
+<p>2022 年 11 月 FTX 崩盘后，币安是最早一批上线公开 PoR 页面的交易所，最初的版本只覆盖 BTC，用一棵普通 Merkle 树承诺用户余额。2023 年 2 月，币安把系统升级为 <strong>zk-SNARK 版本并开源</strong>，正是前面 zk-PoR 方案的落地：</p>
+<ul>
+<li><strong>负债侧</strong>：每个用户余额是一个叶子，登录后可拿到自己的 Merkle 路径并重算到公布根——标准的包含性证明。</li>
+<li><strong>总额侧</strong>：用 zk-SNARK 电路证明两件事——所有叶子之和等于公布的负债总额，且不存在负余额。这相当于用密码学锁住了&quot;总额&quot;和&quot;无负余额&quot;，不再依赖运营方自己算的加法。</li>
+<li><strong>资产侧</strong>：公布一批储备钱包地址，链上读取余额，按币种给出储备率（reserve ratio），宣称每种资产不低于 100%。</li>
+<li><strong>频率</strong>：每月更新一次快照，覆盖币种从最初的 BTC 扩展到几十种。</li>
+</ul>
+<p>但它也恰好落在本文列出的失效点上：</p>
+<ul>
+<li><strong>无独立审计</strong>：早期曾聘请 Mazars 出具鉴证报告，2022 年 12 月 Mazars 暂停全部加密客户业务后，PoR 变成纯自证。</li>
+<li><strong>范围有限</strong>：只覆盖用户表内资产，不包括公司自身的贷款、集团内部负债与法币偿付能力——<code>资产 ≥ 负债</code> 成立，推不出&quot;公司有偿付能力&quot;。</li>
+<li><strong>时点快照</strong>：月度快照之间的 30 天，窗口粉饰无法排除。</li>
+</ul>
+<p>币安的实践说明了 PoR 的真实边界：Merkle 包含证明和 zk-SNARK 总额证明是可靠的密码学部分，而账户完整性、资产是否自由、公司整体负债，仍然不在密码学覆盖范围内。</p>
+<h2 id="五分钟检查清单">五分钟检查清单</h2>
+<ol>
+<li>是否有带明确时间戳和区块高度的签名根？</li>
+<li>用拿到的盐和路径，你的叶子能否重算到该根？</li>
+<li>储备地址是否有签名？余额是否在同一个高度读取？</li>
+<li><code>总资产 ≥ 总负债</code> 是否成立？借来或抵押的资产是否被排除？</li>
+<li>审计报告是否写明了纳入范围的账户类型和资产类型？</li>
+<li>证明是否足够新，是否有公开的更新频率？</li>
+</ol>
+<hr>
+<p>PoR 是<strong>密码学包含证明</strong>加<strong>签名控制证明</strong>。密码学部分是可靠的部分；完整性和资产负担，仍然取决于流程、审计范围与信任。</p>
+]]></content:encoded></item></channel></rss>

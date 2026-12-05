@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Proof-of-Reserves on ZeroINK</title><link>https://blog.zjackie.ink/tags/proof-of-reserves/</link><description>Recent content in Proof-of-Reserves on ZeroINK</description><image><title>ZeroINK</title><url>https://blog.zjackie.ink/images/default/og-default.png</url><link>https://blog.zjackie.ink/images/default/og-default.png</link></image><generator>Hugo</generator><language>en-us</language><copyright>Copyright © 2026 Jackie · Content licensed under CC BY-SA 4.0</copyright><lastBuildDate>Sat, 14 Nov 2026 23:36:39 +0800</lastBuildDate><atom:link href="https://blog.zjackie.ink/tags/proof-of-reserves/index.xml" rel="self" type="application/rss+xml"/><item><title>How Proof of Reserves (PoR) Actually Works</title><link>https://blog.zjackie.ink/share/proof-of-reserves/</link><pubDate>Mon, 02 Nov 2026 00:30:00 +0800</pubDate><guid>https://blog.zjackie.ink/share/proof-of-reserves/</guid><description>A technical breakdown of Proof of Reserves: Merkle liability commitments, signed reserve addresses, what each party can verify, and the trust assumptions that remain.</description><content:encoded><![CDATA[<p>Most exchanges&rsquo; <strong>Proof of Reserves</strong> page is essentially a list of wallet addresses plus a green checkmark. That is the easy half. The real question is: can the custodian prove that the assets it controls are at least the sum of all user balances, without publishing everyone&rsquo;s balance?</p>
+<p>A complete PoR consists of two independent parts:</p>
+<ol>
+<li><strong>Proof of assets</strong>: the custodian actually controls these addresses, and the assets are free — not borrowed, pledged, or lent out.</li>
+<li><strong>Proof of liabilities</strong>: the published total liabilities equal the sum of all user balances, and every user can verify that their own balance is included.</li>
+</ol>
+<p>Only when both hold does <code>assets ≥ liabilities</code> mean anything.</p>
+<h2 id="freezing-the-liability-snapshot">Freezing the liability snapshot</h2>
+<p>At a fixed block height <code>h</code> (or timestamp), freeze the account database. Every account that constitutes a user claim must be included: spot, margin, futures PnL, earn products, pending withdrawals, internal accounts. Negative balances must be netted, and derivative liabilities need an explicit mark-to-market rule. This step involves almost no cryptography, yet it is the easiest one to get wrong: omit a single account type and the entire proof is false.</p>
+<h2 id="committing-each-balance-into-a-leaf">Committing each balance into a leaf</h2>
+<p>For account <code>i</code>:</p>
+<div class="highlight"><div style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;">
+<table style="border-spacing:0;padding:0;margin:0;border:0;"><tr><td style="vertical-align:top;padding:0;margin:0;border:0;">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code><span style="white-space:pre;-webkit-user-select:none;user-select:none;margin-right:0.4em;padding:0 0.4em 0 0.4em;color:#7f7f7f" id="hl-0-1"><a style="outline:none;text-decoration:none;color:inherit" href="#hl-0-1">1</a>
+</span></code></pre></td>
+<td style="vertical-align:top;padding:0;margin:0;border:0;;width:100%">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>leaf_i = H(&#34;leaf&#34; || user_id_i || salt_i || balance_i)
+</span></span></code></pre></td></tr></table>
+</div>
+</div><ul>
+<li><code>salt_i</code> is unique to each user and kept private. Without it, anyone could brute-force the hashes of known balances and enumerate accounts.</li>
+<li><code>H</code> is a collision-resistant hash, such as SHA-256 or Keccak-256.</li>
+<li>Domain separation (<code>&quot;leaf&quot;</code> vs <code>&quot;node&quot;</code>) prevents second-preimage attacks in which an internal node is passed off as a leaf.</li>
+</ul>
+<p>Adjacent leaves are hashed pairwise, layer by layer, and finally the Merkle root <code>R</code> is published. The tree construction must be unambiguous: a fixed left/right order and an explicit rule for odd nodes (promote them, or hash them with a zero leaf). Ambiguity enables duplicate-leaf attacks and tree-shape attacks.</p>
+<p>A tree with <code>n</code> accounts has depth <code>ceil(log2 n)</code>; for a million accounts, an inclusion proof is only about 20 hashes.</p>
+<h2 id="publishing-the-root-and-distributing-proofs">Publishing the root and distributing proofs</h2>
+<p>The operator signs <code>(R, h, total_liabilities)</code>. Each user receives <code>(balance, salt, user_id, sibling path)</code>, recomputes their own leaf, folds upward along the path, and compares the result with the signed root. If any leaf changes, every path passing through it changes.</p>
+<p>This proves <strong>inclusion</strong>: <strong>my balance is in this committed set</strong>. By itself, it proves neither that the set contains all users nor that the published total is the true sum. Those are two separate claims.</p>
+<h2 id="proving-the-assets">Proving the assets</h2>
+<p>The asset side is a separate procedure:</p>
+<ul>
+<li>Publish the addresses holding the reserves.</li>
+<li>Sign a challenge message with each address&rsquo;s private key, so that a copied address list cannot be passed off as ownership.</li>
+<li>Read balances at the same block height <code>h</code> used for the liability snapshot.</li>
+</ul>
+<p>The sum of assets must cover liabilities, but <strong>controlling an address</strong> is not the same as the assets being <strong>unencumbered</strong>. Coins that have been lent out, pledged as collateral, staked, or deposited with a third-party custodian may still appear in on-chain addresses controlled by the exchange — yet they are not free reserves. Off-chain fiat and receivables typically fall outside the scope of most PoRs.</p>
+<h2 id="what-each-party-can-actually-verify">What each party can actually verify</h2>
+<table>
+	<thead>
+			<tr>
+					<th>Party</th>
+					<th>What they can verify</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>User</td>
+					<td>Leaf hash, Merkle path, signed root → their own balance is included</td>
+			</tr>
+			<tr>
+					<td>Auditor</td>
+					<td>Root, address signatures, database reconciliation, total liabilities, completeness of account types</td>
+			</tr>
+			<tr>
+					<td>Public</td>
+					<td>Root signature, timestamp, address control, asset and liability totals</td>
+			</tr>
+	</tbody>
+</table>
+<p>Users cannot verify the total; the public cannot verify that <strong>no account was omitted</strong>. This gap is structural.</p>
+<h2 id="where-por-fails">Where PoR fails</h2>
+<ul>
+<li><strong>Borrowed reserves / window dressing</strong>: borrow coins before the snapshot and return them afterwards. A point-in-time proof is not incompatible with insolvency.</li>
+<li><strong>Incomplete liabilities</strong>: hidden accounts, undisclosed negative balances, derivative exposure, pending withdrawals, internal market-making accounts.</li>
+<li><strong>Encumbered assets</strong>: pledged or lent-out assets still show up on-chain.</li>
+<li><strong>Timing mismatch</strong>: assets read at height <code>h</code>, liabilities at another time.</li>
+<li><strong>Weak commitment construction</strong>: no salt → enumerable; no domain separation → forgeable proofs; ambiguous tree shape → duplicate leaves.</li>
+<li><strong>Reliance on the auditor</strong>: an attestation is only as credible as its scope and independence.</li>
+<li><strong>Stale proofs</strong>: a root from six months ago says nothing about today.</li>
+</ul>
+<h2 id="stronger-schemes">Stronger schemes</h2>
+<p><strong>zk-PoR / proof of solvency.</strong> Instead of publishing every leaf, balances are committed with a hiding commitment (e.g., Pedersen), followed by a zero-knowledge proof that all committed balances sum to the published total and that every balance is non-negative (a range proof). This hides individual balances, in some designs removes the need to issue a Merkle path to every user, and cryptographically binds the total instead of trusting the operator&rsquo;s own arithmetic. But the completeness problem remains: unless you can inspect the database, no proof can show that some account was not excluded.</p>
+<p><strong>Continuous proofs.</strong> Updating signed roots more frequently, publishing reserve addresses on-chain, and randomly challenging users can shrink the window for window dressing — but cannot eliminate it.</p>
+<h2 id="binances-por-in-practice">Binance&rsquo;s PoR in practice</h2>
+<p>After FTX collapsed in November 2022, Binance was among the first to launch a public PoR page. The initial version covered only BTC, committing user balances with a plain Merkle tree. In February 2023, Binance upgraded the system to a <strong>zk-SNARK version and open-sourced it</strong> — a real-world deployment of the zk-PoR scheme described above:</p>
+<ul>
+<li><strong>Liability side</strong>: each user balance is a leaf; after logging in, users can obtain their own Merkle path and recompute up to the published root — a standard inclusion proof.</li>
+<li><strong>Total side</strong>: a zk-SNARK circuit proves two things — the sum of all leaves equals the published total liabilities, and no negative balance exists. This cryptographically locks down the &ldquo;total&rdquo; and &ldquo;no negative balances,&rdquo; rather than relying on the operator&rsquo;s own arithmetic.</li>
+<li><strong>Asset side</strong>: a set of reserve wallet addresses is published, balances are read on-chain, and a reserve ratio is reported per asset, claimed to be no less than 100% for each.</li>
+<li><strong>Frequency</strong>: snapshots are updated monthly, with coverage expanded from the initial BTC to dozens of assets.</li>
+</ul>
+<p>But it also happens to land squarely on the failure points listed above:</p>
+<ul>
+<li><strong>No independent audit</strong>: Binance initially hired Mazars to issue an attestation report; after Mazars suspended all work for crypto clients in December 2022, PoR became pure self-attestation.</li>
+<li><strong>Limited scope</strong>: it covers only users&rsquo; on-platform assets, not the company&rsquo;s own loans, intra-group liabilities, or fiat solvency — <code>assets ≥ liabilities</code> holding does not imply that &ldquo;the company is solvent.&rdquo;</li>
+<li><strong>Point-in-time snapshots</strong>: within the 30 days between monthly snapshots, window dressing cannot be ruled out.</li>
+</ul>
+<p>Binance&rsquo;s practice illustrates PoR&rsquo;s real boundary: Merkle inclusion proofs and the zk-SNARK total proof are the reliable cryptographic parts, while account completeness, whether assets are unencumbered, and the company&rsquo;s overall liabilities remain outside what cryptography covers.</p>
+<h2 id="the-5-min-checklist">The 5-min checklist</h2>
+<ol>
+<li>Is there a signed root with a clear timestamp and block height?</li>
+<li>With the salt and path you were given, does your leaf recompute to that root?</li>
+<li>Are the reserve addresses signed, and were balances read at the same height?</li>
+<li>Does <code>total assets ≥ total liabilities</code> hold, and are borrowed or pledged assets excluded?</li>
+<li>Does the audit report specify which account types and asset types are in scope?</li>
+<li>Is the proof recent enough, with a public update schedule?</li>
+</ol>
+<hr>
+<p>PoR is a <strong>cryptographic inclusion proof</strong> plus a <strong>signature-based control proof</strong>. The cryptography is the reliable part; completeness and encumbrance still depend on process, audit scope, and trust.</p>
+]]></content:encoded></item></channel></rss>

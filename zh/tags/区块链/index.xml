@@ -1,0 +1,431 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>区块链 on ZeroINK</title><link>https://blog.zjackie.ink/zh/tags/%E5%8C%BA%E5%9D%97%E9%93%BE/</link><description>Recent content in 区块链 on ZeroINK</description><image><title>ZeroINK</title><url>https://blog.zjackie.ink/images/default/og-default.png</url><link>https://blog.zjackie.ink/images/default/og-default.png</link></image><generator>Hugo</generator><language>zh-cn</language><copyright>Copyright © 2026 Jackie · Content licensed under CC BY-SA 4.0</copyright><lastBuildDate>Sat, 14 Nov 2026 23:38:09 +0800</lastBuildDate><atom:link href="https://blog.zjackie.ink/zh/tags/%E5%8C%BA%E5%9D%97%E9%93%BE/index.xml" rel="self" type="application/rss+xml"/><item><title>比特币签名机制拆解：ECDSA、Schnorr、Taproot 与 SIGHASH 详解</title><link>https://blog.zjackie.ink/zh/share/bitcoin-signature-schemes/</link><pubDate>Thu, 12 Nov 2026 17:30:00 +0800</pubDate><guid>https://blog.zjackie.ink/zh/share/bitcoin-signature-schemes/</guid><description>把比特币签名拆成三个相对独立的层次：签名算法（ECDSA vs Schnorr）、锁定脚本（P2PK、P2PKH、P2SH、SegWit、Taproot）、SIGHASH 授权范围，逐层对比安全、费用与隐私，再比较三种多签实现，最后给出选型建议与安全清单。</description><content:encoded><![CDATA[<p>聊“比特币的签名方式”时，许多文章把三个不同的问题混在一起——<strong>用什么数学算法签名</strong>、<strong>满足什么花费条件</strong>、<strong>签名承诺交易的哪些部分</strong>。P2TR 不是签名算法，MuSig2 也不是脚本类型——它们分属不同层。拆开看才清楚：</p>
+<table>
+	<thead>
+			<tr>
+					<th>层次</th>
+					<th>回答的问题</th>
+					<th>选项</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>签名算法</td>
+					<td>用什么数学算法签名？</td>
+					<td>ECDSA (secp256k1) vs Schnorr (BIP340)</td>
+			</tr>
+			<tr>
+					<td>锁定脚本</td>
+					<td>满足什么花费条件？</td>
+					<td>P2PK → P2PKH → P2SH → P2WPKH/P2WSH → P2TR</td>
+			</tr>
+			<tr>
+					<td>SIGHASH</td>
+					<td>签名承诺交易的哪些部分？</td>
+					<td>ALL / NONE / SINGLE + ANYONECANPAY；DEFAULT</td>
+			</tr>
+	</tbody>
+</table>
+<p>这套分层覆盖常见的比特币签名方案，但各层并非完全正交：例如 <code>SIGHASH_DEFAULT</code> 只用于 Taproot，特定脚本也只接受特定签名算法。下面逐层展开，最后给出选型建议。</p>
+<h2 id="第一层签名算法">第一层：签名算法</h2>
+<h3 id="ecdsa20092021-年间唯一的链上签名算法">ECDSA：2009–2021 年间唯一的链上签名算法</h3>
+<p>比特币诞生前后，Schnorr 签名专利才到期（主流说法为 2008 年 2 月；若按申请后 20 年计算，则为 2010 年 2 月），而 ECDSA 已有标准化实现，OpenSSL 也提供支持。于是，在 Taproot 激活前，<code>secp256k1</code> 上的 ECDSA 是比特币唯一的链上签名算法。签名采用 DER 编码，通常为 70–72 字节（不含追加的 1 字节 SIGHASH 标志）：</p>
+<div class="highlight"><div style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;">
+<table style="border-spacing:0;padding:0;margin:0;border:0;"><tr><td style="vertical-align:top;padding:0;margin:0;border:0;">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code><span style="white-space:pre;-webkit-user-select:none;user-select:none;margin-right:0.4em;padding:0 0.4em 0 0.4em;color:#7f7f7f" id="hl-0-1"><a style="outline:none;text-decoration:none;color:inherit" href="#hl-0-1">1</a>
+</span></code></pre></td>
+<td style="vertical-align:top;padding:0;margin:0;border:0;;width:100%">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>s = k⁻¹ · (H(m) + r·x) mod n
+</span></span></code></pre></td></tr></table>
+</div>
+</div><p>这个方程带出三类关键问题：</p>
+<ul>
+<li><strong>nonce <code>k</code> 是命门</strong>。同一个私钥用同一个 <code>k</code> 签两条消息，私钥可以直接解出。2013 年 Android 的 SecureRandom 缺陷导致一批移动钱包私钥泄露，就是这个原因。后来的缓解是 <a href="https://datatracker.ietf.org/doc/html/rfc6979">RFC 6979</a>：<code>k</code> 由私钥与消息确定性导出，不再依赖随机数发生器的质量。</li>
+<li><strong>可塑性（malleability）</strong>。ECDSA 的数学性质允许把 <code>s</code> 换成 <code>n−s</code>，签名仍然有效；早期对非 DER 编码的宽松解析和可变的 <code>scriptSig</code> 也提供其他修改途径。对非 SegWit 交易，第三方可能因此改变 txid。Mt. Gox 2014 年暂停提币时曾将问题归咎于交易可塑性，但真实亏损不能简单归因于此。<a href="https://github.com/bitcoin/bips/blob/master/bip-0066.mediawiki">BIP66</a> 在共识层严格 DER 编码，low-S 等规则则主要通过标准交易策略落地；<a href="https://github.com/bitcoin/bips/blob/master/bip-0062.mediawiki">BIP62</a> 提出了更完整的修复方向，但最终未能推进，状态已关闭（Closed）。SegWit 将签名移出 txid 的计算，消除了 <strong>SegWit 输入</strong>中第三方修改签名所导致的 txid 可塑性，但并不消除所有交易可塑性。</li>
+<li><strong>缺少 Schnorr 式的线性聚合</strong>。这不等于 ECDSA 完全不能批量验证或做多方签名，而是无法获得 Schnorr 那样简洁的原生密钥与签名聚合；门限 ECDSA 通常需要更复杂的协议。</li>
+</ul>
+<h3 id="schnorrbip340随-taproot-激活">Schnorr（<a href="https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki">BIP340</a>）：随 Taproot 激活</h3>
+<p>2021 年 11 月（高度 709,632）随 <a href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki">Taproot</a> 软分叉上线。核心签名关系如下（略去 x-only 编码要求的条件取负）：</p>
+<div class="highlight"><div style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;">
+<table style="border-spacing:0;padding:0;margin:0;border:0;"><tr><td style="vertical-align:top;padding:0;margin:0;border:0;">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code><span style="white-space:pre;-webkit-user-select:none;user-select:none;margin-right:0.4em;padding:0 0.4em 0 0.4em;color:#7f7f7f" id="hl-1-1"><a style="outline:none;text-decoration:none;color:inherit" href="#hl-1-1">1</a>
+</span></code></pre></td>
+<td style="vertical-align:top;padding:0;margin:0;border:0;;width:100%">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>s = k + e·x mod n,   e = tagged_hash(&#34;BIP0340/challenge&#34;, R || P || m)
+</span></span></code></pre></td></tr></table>
+</div>
+</div><p>签名固定 64 字节（<code>r</code> 32 字节 + <code>s</code> 32 字节），编码严格；公钥编码为 32 字节（x-only，验证时取偶数 y）。验证关系 <code>s·G = R + e·P</code> 不涉及 ECDSA 验证中的模逆，也不存在将 <code>s</code> 替换为 <code>n−s</code> 的等价签名。</p>
+<table>
+	<thead>
+			<tr>
+					<th></th>
+					<th>ECDSA</th>
+					<th>Schnorr（BIP340）</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>签名大小</td>
+					<td>约 70–72 B（DER，不含 SIGHASH 字节）</td>
+					<td>64 B 固定</td>
+			</tr>
+			<tr>
+					<td>公钥</td>
+					<td>33 B（压缩）</td>
+					<td>32 B（x-only）</td>
+			</tr>
+			<tr>
+					<td>可塑性</td>
+					<td>存在等价 high-S 形式；可用标准交易规则限制</td>
+					<td>严格编码与签名构造避免</td>
+			</tr>
+			<tr>
+					<td>单次验证</td>
+					<td>验证关系含模逆</td>
+					<td>无 ECDSA 式模逆；实际性能取决于实现</td>
+			</tr>
+			<tr>
+					<td>批量验证</td>
+					<td>标准形式无 Schnorr 这类原生高效批验</td>
+					<td>支持随机系数批量验证</td>
+			</tr>
+			<tr>
+					<td>签名/密钥聚合</td>
+					<td>无同等简洁的原生协议；可用更复杂的多方方案</td>
+					<td><a href="https://github.com/bitcoin/bips/blob/master/bip-0327.mediawiki">MuSig2（BIP327）</a>，n-of-n</td>
+			</tr>
+	</tbody>
+</table>
+<p><strong>线性是关键，但不能把验证方程不加区分地直接相加</strong>：批量验证需要随机系数来防止无效签名相互抵消，再借助多标量乘法提速。多方则可借助 MuSig2 等协议聚合密钥，生成外观上与普通 BIP340 单签相同的签名。ECDSA 并非在数学上绝对无法批量验证或实现门限签名，但缺少这种简洁的原生路径。</p>
+<h2 id="第二层锁定脚本">第二层：锁定脚本</h2>
+<p>算法决定“怎么签”，脚本决定“满足什么条件后签名有效”。演进主线可粗略概括为：<strong>把条件从明文藏进哈希，再把更多可选条件藏进 <a href="https://en.wikipedia.org/wiki/Merkle_tree">Merkle 树</a></strong>。</p>
+<ul>
+<li><strong>P2PK</strong>（2009）：公钥直接写进输出，早期常见；一般认为中本聪早期挖出的币大多使用这种输出。未花费时公钥已在链上公开，因此也是量子威胁讨论中常被点名的类型。不过在经典安全模型下，公开公钥并不等同于泄露私钥。</li>
+<li><strong>P2PKH</strong>（2009）：只放 <code>hash160(pubkey)</code>，花费时才揭示公钥与签名。输出脚本 25 字节，压缩公钥输入典型约 148 vB，主网地址以 <code>1</code> 开头。</li>
+<li><strong>P2MS</strong>（裸多签，<a href="https://github.com/bitcoin/bips/blob/master/bip-0011.mediawiki">BIP11</a>）：m-of-n 直接写进输出，n 个公钥全部公开；<code>OP_CHECKMULTISIG</code> 还有多弹出一个元素的 off-by-one 历史缺陷，需要额外的占位元素。</li>
+<li><strong>P2SH</strong>（<a href="https://github.com/bitcoin/bips/blob/master/bip-0016.mediawiki">BIP16</a>，2012）：输出脚本只承诺一个 20 字节脚本哈希，多签、时间锁等复杂条件移到花费时才揭示完整脚本，主网地址以 <code>3</code> 开头。2017 年为兼容老钱包派生出嵌套的 P2SH-P2WPKH（输入约 91 vB），如今主要有过渡价值。</li>
+<li><strong>P2WPKH / P2WSH</strong>（SegWit，<a href="https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki">BIP141</a> / <a href="https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki">BIP143</a>，2017-08，高度 481,824）：签名移入 witness，witness 数据每字节计 1 weight unit，非 witness 数据每字节计 4，P2WPKH 输入降到约 68 vB。txid 不再覆盖 witness，消除了第三方修改签名造成的 txid 可塑性，为 <a href="https://lightning.network/">Lightning Network</a> 提供了关键基础。BIP143 顺带修了两个老问题：签名消息纳入本输入金额，避免主机虚报金额却仍能生成有效签名；可复用的哈希让签名哈希计算从 O(n²) 降为 O(n)。</li>
+<li><strong>P2TR</strong>（<a href="https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki">BIP341</a> / <a href="https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki">BIP342</a>，2021-11）：输出脚本为 <code>OP_1 &lt;32 字节输出公钥 Q&gt;</code>，共 34 字节，主网地址以 <code>bc1p</code> 开头：</li>
+</ul>
+<div class="highlight"><div style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;">
+<table style="border-spacing:0;padding:0;margin:0;border:0;"><tr><td style="vertical-align:top;padding:0;margin:0;border:0;">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code><span style="white-space:pre;-webkit-user-select:none;user-select:none;margin-right:0.4em;padding:0 0.4em 0 0.4em;color:#7f7f7f" id="hl-2-1"><a style="outline:none;text-decoration:none;color:inherit" href="#hl-2-1">1</a>
+</span></code></pre></td>
+<td style="vertical-align:top;padding:0;margin:0;border:0;;width:100%">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>Q = P + t·G,   t = tagged_hash(&#34;TapTweak&#34;, P || merkle_root)
+</span></span></code></pre></td></tr></table>
+</div>
+</div><p>没有脚本树时，<code>merkle_root</code> 省略，而不是按零值参与哈希。两种花费路径如下：</p>
+<ul>
+<li><strong>Key path</strong>：一个 Schnorr 签名即可；使用 <code>SIGHASH_DEFAULT</code> 时签名 64 字节，典型输入约 57.5 vB，在常见标准单签输入中最小。未花费时，P2TR 输出不会暴露内部公钥或脚本树；以 key path 花费时，也不会揭示脚本树或内部公钥 <code>P</code>。因此，就输出脚本和见证结构而言，单签与带隐藏脚本的 key path 花费无法区分。</li>
+<li><strong>Script path</strong>：揭示实际执行的脚本分支和控制块（含叶版本与输出公钥奇偶位、内部公钥、Merkle 路径）。Tapscript 用 <code>OP_CHECKSIGADD</code> 累计成功签名数替代 <code>OP_CHECKMULTISIG</code>，没有占位元素缺陷，也便于批量验证；本次花费不会揭示其他脚本分支。</li>
+</ul>
+<h3 id="输出脚本与典型输入大小对比">输出脚本与典型输入大小对比</h3>
+<table>
+	<thead>
+			<tr>
+					<th>类型</th>
+					<th>输出脚本大小</th>
+					<th>输入（典型）</th>
+					<th>签名算法</th>
+					<th>备注</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>P2PK</td>
+					<td>35 B（压缩公钥）/ 67 B（未压缩公钥）</td>
+					<td>约 114 vB</td>
+					<td>ECDSA</td>
+					<td>公钥长期暴露</td>
+			</tr>
+			<tr>
+					<td>P2PKH</td>
+					<td>25 B</td>
+					<td>约 148 vB</td>
+					<td>ECDSA</td>
+					<td>假设使用压缩公钥</td>
+			</tr>
+			<tr>
+					<td>P2SH-P2WPKH</td>
+					<td>23 B</td>
+					<td>约 91 vB</td>
+					<td>ECDSA</td>
+					<td>嵌套过渡</td>
+			</tr>
+			<tr>
+					<td>P2WPKH</td>
+					<td>22 B</td>
+					<td>约 68 vB</td>
+					<td>ECDSA</td>
+					<td>常见单签类型</td>
+			</tr>
+			<tr>
+					<td>P2WSH 2-of-3</td>
+					<td>34 B</td>
+					<td>约 104.5–105 vB（随 DER 长度略变）</td>
+					<td>ECDSA ×2</td>
+					<td>witness 脚本全公开</td>
+			</tr>
+			<tr>
+					<td><strong>P2TR key path</strong></td>
+					<td>34 B</td>
+					<td><strong>约 57.5 vB</strong></td>
+					<td><strong>Schnorr</strong></td>
+					<td>使用 DEFAULT；不暴露脚本树</td>
+			</tr>
+	</tbody>
+</table>
+<p>这里的输出大小仅指 <code>scriptPubKey</code>，不含 8 字节金额等字段；输入统一用 vB 表示，ECDSA 行按 low-R（71 字节 DER）估算，实际大小还会随 DER 长度、SIGHASH、脚本和见证结构变化。</p>
+<h2 id="第三层sighash">第三层：SIGHASH</h2>
+<p>同一个算法，配不同 SIGHASH，签出来的“合同”可以完全不同——它决定这份签名承诺交易的哪些输入、哪些输出：</p>
+<table>
+	<thead>
+			<tr>
+					<th>Flag</th>
+					<th>值</th>
+					<th>承诺输入</th>
+					<th>承诺输出</th>
+					<th>典型用途与注意事项</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>ALL</td>
+					<td>0x01</td>
+					<td>全部</td>
+					<td>全部</td>
+					<td>legacy / SegWit v0 的默认选择，最常见</td>
+			</tr>
+			<tr>
+					<td>NONE</td>
+					<td>0x02</td>
+					<td>全部</td>
+					<td>无</td>
+					<td>输出可被替换；仅用于明确的协议设计</td>
+			</tr>
+			<tr>
+					<td>SINGLE</td>
+					<td>0x03</td>
+					<td>全部</td>
+					<td>与输入同索引的输出</td>
+					<td>联合交易；须处理同索引输出不存在的情况</td>
+			</tr>
+			<tr>
+					<td>+ANYONECANPAY</td>
+					<td>与低位标志组合，叠加 0x80</td>
+					<td>仅本输入</td>
+					<td>由低位标志决定</td>
+					<td>众筹、追加输入等场景</td>
+			</tr>
+			<tr>
+					<td>DEFAULT</td>
+					<td>0x00</td>
+					<td>全部</td>
+					<td>全部</td>
+					<td>Taproot 专用；承诺范围同 ALL，签名可省 1 字节</td>
+			</tr>
+	</tbody>
+</table>
+<p>表格按“承诺哪些 prevout、哪些输出”的粒度做了简化。更细地说：legacy 与 BIP143 下，NONE / SINGLE 会把其他输入的 <code>nSequence</code> 哈希置零，因此并不承诺这些字段；Taproot（BIP341）则相反，在 NONE / SINGLE 下仍承诺全部输入的 <code>nSequence</code>（设置 ANYONECANPAY 时除外）。这也是 BIP341 相对 BIP143 的变更之一。</p>
+<p>三个值得记住的历史坑：</p>
+<ul>
+<li><strong>SINGLE 越界 bug</strong>：legacy 中，当输入索引没有同索引输出时，<code>SignatureHash</code> 返回整数 1 的 32 字节表示，而不是正常交易摘要（内部 little-endian 表示为 <code>0x01</code> 后接 31 个 <code>0x00</code>）。这不会让任意签名自动有效，但会使针对该常数生成的签名不再承诺正常交易内容，并可能在其他满足相同条件的交易中复用。BIP143 的 v0 witness 路径避免了这一退化分支；Taproot（BIP341）则直接将缺少对应输出的 <code>SIGHASH_SINGLE</code> 判定为无效。</li>
+<li><strong>不承诺金额</strong>：legacy 签名消息不含输入金额，是硬件钱包金额欺骗漏洞的根源；BIP143 将本输入金额纳入签名消息修复。</li>
+<li><strong>Taproot 的签名消息</strong>使用 <code>TapSighash</code> tagged hash，避免 legacy / BIP143 的双重 SHA256，并承诺被花费输出的金额和 <code>scriptPubKey</code> 等上下文；script path 还承诺 tapleaf hash、密钥版本和 <code>OP_CODESEPARATOR</code> 位置。具体承诺字段仍受 SIGHASH 标志影响。</li>
+</ul>
+<p><strong>实践建议</strong>：legacy / SegWit v0 通常用 ALL，Taproot 通常用 DEFAULT。只有协议明确需要且理解授权范围时，才使用 NONE、SINGLE 或 ANYONECANPAY。</p>
+<h2 id="多方签名三种实现的正面对比">多方签名：三种实现的正面对比</h2>
+<p>多签是“签名方式”最能拉开差距的场景：</p>
+<table>
+	<thead>
+			<tr>
+					<th></th>
+					<th>P2WSH m-of-n</th>
+					<th>Taproot script path m-of-n</th>
+					<th><strong>MuSig2（BIP327）key path</strong></th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>链上形态</td>
+					<td>输出为脚本哈希；花费时揭示 n 个公钥与门限</td>
+					<td>输出为 tweaked key；花费时揭示执行分支</td>
+					<td>单个聚合公钥，可再作 Taproot tweak</td>
+			</tr>
+			<tr>
+					<td>签名数</td>
+					<td>m 个 ECDSA</td>
+					<td>m 个 Schnorr</td>
+					<td><strong>1 个聚合 Schnorr</strong></td>
+			</tr>
+			<tr>
+					<td>2-of-3 典型输入</td>
+					<td>约 104.5–105 vB</td>
+					<td>约 108–116.5 vB（含控制块）</td>
+					<td><strong>不直接支持；3-of-3 key path 才约 57.5 vB</strong></td>
+			</tr>
+			<tr>
+					<td>花费时揭示</td>
+					<td>完整脚本 + 全部公钥</td>
+					<td>执行分支 + 控制块</td>
+					<td><strong>无额外脚本信息</strong></td>
+			</tr>
+			<tr>
+					<td>门限</td>
+					<td>任意 m-of-n</td>
+					<td>任意（单脚本或按分支）</td>
+					<td>仅 n-of-n</td>
+			</tr>
+			<tr>
+					<td>未花费时可见信息</td>
+					<td>仅知是 P2WSH，不知具体门限与公钥</td>
+					<td>与其他 P2TR 输出同形</td>
+					<td><strong>与其他 P2TR 输出同形</strong></td>
+			</tr>
+	</tbody>
+</table>
+<p>Taproot 一栏的约 108–116.5 vB，对应单个 2-of-3 <code>OP_CHECKSIGADD</code> 叶或三个 2-of-2 组合叶的常见结构，按 <code>SIGHASH_DEFAULT</code> 与相应树深估算；树深、脚本和 SIGHASH 不同都会改变结果。</p>
+<p>几个关键点：</p>
+<ul>
+<li><strong>Rogue-key 攻击</strong>：设受害者公钥为 <code>P₁</code>，攻击者可选择 <code>P₂ = x₂·G − P₁</code>，使朴素相加得到 <code>P₁ + P₂ = x₂·G</code>，从而独占聚合键。BIP327 先对公钥列表计算 <code>L</code>，再用 <code>a_i = int(tagged_hash(&quot;KeyAgg coefficient&quot;, L || P_i)) mod n</code> 派生聚合系数；其中第二个不同公钥及与其相同的公钥按 MuSig2* 优化取系数 1，规范也定义了重复公钥的处理。</li>
+<li>MuSig1 需要三轮交互；MuSig2 减到两轮。每个签名者的公开 nonce 由两个曲线点组成，实现必须安全保存会话状态，且不得重复使用 <code>secnonce</code>。BIP327 已提供互操作标准，但选用前仍需逐项确认钱包、协调器和硬件固件的端到端支持。</li>
+<li>MuSig2 只有 n-of-n。真正的 t-of-n 门限可以使用 <a href="https://eprint.iacr.org/2020/852">FROST</a>，也可以在 Taproot 中用 <code>OP_CHECKSIGADD</code> 写门限脚本，或把各种签名者组合拆成脚本分支。</li>
+<li>2-of-3 的 Taproot script path 未必比 P2WSH 便宜，在上述假设下约多 4–12 vB。它的主要收益在于：常用协作路径可走 key path，应急分支平时隐藏，且未花费时与其他 P2TR 输出同形。</li>
+<li><strong>隐私边界</strong>：n 方通过 MuSig2 以 key path 花费时，就输出脚本与见证结构而言，与普通 P2TR 单签花费无法区分；这不等于金额、地址重用和钱包指纹等元数据也匿名。</li>
+</ul>
+<h2 id="怎么选">怎么选</h2>
+<ol>
+<li><strong>个人自托管</strong>：工具链支持时可选 P2TR key path；钱包或收款方不支持就退到 P2WPKH。</li>
+<li><strong>全员共管</strong>（如团队冷钱包 n-of-n）：MuSig2，链上占用最小，并与普通 P2TR 单签同形。</li>
+<li><strong>条件支出</strong>（继承、超时、双因素、逃生舱）：Taproot 脚本树，让最常用的协作路径通过 key path 完成，其余条件放进脚本树。</li>
+<li><strong>兼容性优先</strong>（老交易所白名单、旧硬件钱包）：P2WPKH / P2WSH 多签仍是稳妥选项；更老旧的环境可能还需要 P2PKH。</li>
+</ol>
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki">PSBT（BIP174）</a> 与 <a href="https://github.com/bitcoin/bitcoin/blob/master/doc/descriptors.md">输出描述符</a> 让上述方案可以跨设备、跨厂商协作，但前提是各环节支持相同的脚本与签名协议，选型时先确认完整工具链。</p>
+<h2 id="安全的命门没有变">安全的命门没有变</h2>
+<p>无论算法层怎么演进，<strong>nonce 泄露或复用都可能暴露对应私钥</strong>：</p>
+<ul>
+<li>ECDSA 使用 RFC 6979 确定性 nonce；BIP340 按自身规范生成 nonce；MuSig2 不能简单照搬纯确定性的会话 nonce，必须遵循 BIP327 的高质量随机数与一次性 <code>secnonce</code> 规则。</li>
+<li>支持 anti-klepto 的硬件钱包可让主机注入额外熵，并用 <a href="https://github.com/bitcoin/bips/blob/master/bip-0374.mediawiki">DLEQ 证明</a> 等方式证明 nonce 按约定生成，降低通过 nonce 研磨外泄私钥的风险；这不是所有钱包默认具备的能力。</li>
+<li>MuSig2 中，某方重复使用自己的 <code>secnonce</code>，可能暴露<strong>该方</strong>私钥，而不是自动泄露其他参与者的私钥。每个端点仍都必须审计 nonce 的生成、存储、使用与清除，避免自己成为授权体系中的薄弱环节。</li>
+</ul>
+<p>往后看：<a href="https://github.com/bitcoin/bips/blob/master/bip-0118.mediawiki">BIP118（ANYPREVOUT）</a> 允许签名不承诺具体 UTXO，为 eltoo 式 Lightning 更新机制铺路；跨输入签名聚合（多个输入的签名合成一个）有望降低 CoinJoin 等交易的成本。前者依托 Schnorr / Taproot 的可扩展签名结构，后者更直接利用 Schnorr 的线性。两者都不是现行共识规则：BIP118 目前仍是 Draft，跨输入聚合也尚未部署。</p>
+<h2 id="速查清单">速查清单</h2>
+<p><strong>算法层</strong></p>
+<ol>
+<li>ECDSA 是否使用 RFC 6979 或同等可靠的 nonce 方案？Schnorr 与 MuSig2 是否分别遵循 BIP340、BIP327？</li>
+<li>nonce 纪律是否可审计？硬件钱包是否支持 anti-klepto？MuSig2 的 <code>secnonce</code> 是否严格只用一次？</li>
+</ol>
+<p><strong>脚本层</strong></p>
+<ol start="3">
+<li>公钥是否长期暴露？P2PK 与 P2TR 输出会直接公开公钥；P2PKH / P2WPKH 在花费后公开公钥；地址重用还会强化交易关联。</li>
+<li>是否需要隐藏花费条件？P2TR key path 可隐藏内部公钥与脚本树，但输出公钥 <code>Q</code> 始终在链上；脚本隐私与公钥暴露不能混为一谈。</li>
+</ol>
+<p><strong>多方与 SIGHASH</strong></p>
+<ol start="5">
+<li>多签究竟是 n-of-n 还是 t-of-n？MuSig2 只直接支持前者；交互轮数与实现审计是否明确？</li>
+<li>SIGHASH 是否需要非默认模式？legacy / SegWit v0 默认 ALL，Taproot 默认 DEFAULT；没有明确需求就别碰 NONE / SINGLE / ANYONECANPAY。</li>
+<li>多方合约是否验证了 Taproot 内部公钥、聚合系数、Merkle 根与 tweak？简单相加公钥或信任协调器都可能引入 rogue-key 或替换风险。</li>
+</ol>
+<hr>
+<p>签名方式的演进不是简单替换而是叠加：新方案更多以 Schnorr 为基础，脚本层在向“按花费路径最小披露”演进，SIGHASH 则持续修补并扩展承诺范围。真正的分化在多方协作协议——那里既是费用与隐私的杠杆，也是新的攻击面入口。</p>
+]]></content:encoded></item><item><title>储备证明（Proof of Reserves）是怎么运行的</title><link>https://blog.zjackie.ink/zh/share/proof-of-reserves/</link><pubDate>Mon, 02 Nov 2026 00:30:00 +0800</pubDate><guid>https://blog.zjackie.ink/zh/share/proof-of-reserves/</guid><description>从技术角度拆解 PoR：冻结负债快照、负债 Merkle 承诺、储备地址签名，以及用户、审计方、公众各自能验证什么，并分析 PoR 存在的信任假设与常见造假手法，帮助读者判断一份储备证明是否可信。</description><content:encoded><![CDATA[<p>多数交易所的<strong>储备证明</strong>页面，本质上只是一串钱包地址加一个绿色对勾。那只是容易的一半。真正的问题是：托管方能否证明自己控制的资产，至少等于所有用户余额之和，同时又不公开每个人的余额？</p>
+<p>一份完整的 PoR 由两个独立的部分组成：</p>
+<ol>
+<li><strong>资产证明</strong>：托管方确实控制这些地址，并且资产是自由的——不是借来的、抵押出去的或已贷出的。</li>
+<li><strong>负债证明</strong>：公布的总负债等于所有用户余额之和，且每个用户都能验证自己的余额被包含在内。</li>
+</ol>
+<p>只有两者同时成立，<code>资产 ≥ 负债</code> 才有意义。</p>
+<h2 id="拍下负债快照">拍下负债快照</h2>
+<p>在固定的区块高度 <code>h</code>（或时间点）冻结账户数据库。所有构成用户债权的账户都必须纳入：现货、杠杆、合约盈亏、理财、待提现、内部账户。负余额要净额处理，衍生品负债需要明确的盯市规则。这一步几乎没有密码学，却最容易出错：漏掉一类账户，整份证明就是假的。</p>
+<h2 id="把每个余额承诺成叶子">把每个余额承诺成叶子</h2>
+<p>对账户 <code>i</code>：</p>
+<div class="highlight"><div style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;">
+<table style="border-spacing:0;padding:0;margin:0;border:0;"><tr><td style="vertical-align:top;padding:0;margin:0;border:0;">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code><span style="white-space:pre;-webkit-user-select:none;user-select:none;margin-right:0.4em;padding:0 0.4em 0 0.4em;color:#7f7f7f" id="hl-0-1"><a style="outline:none;text-decoration:none;color:inherit" href="#hl-0-1">1</a>
+</span></code></pre></td>
+<td style="vertical-align:top;padding:0;margin:0;border:0;;width:100%">
+<pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>leaf_i = H(&#34;leaf&#34; || user_id_i || salt_i || balance_i)
+</span></span></code></pre></td></tr></table>
+</div>
+</div><ul>
+<li><code>salt_i</code> 每个用户唯一且私密。没有它，任何人都能对已知余额做哈希暴破，从而枚举账户。</li>
+<li><code>H</code> 使用抗碰撞哈希，例如 SHA-256 或 Keccak-256。</li>
+<li>域分隔（<code>&quot;leaf&quot;</code> 与 <code>&quot;node&quot;</code>）防止把内部节点伪装成叶子进行第二原像攻击。</li>
+</ul>
+<p>相邻叶子两两哈希、逐层向上，最后公布 Merkle 根 <code>R</code>。树的构造必须无歧义：固定的左右顺序，明确奇数节点的处理规则（上移，或与零叶子哈希）。歧义会带来重复叶子攻击和树形攻击。</p>
+<p><code>n</code> 个账户的树深度为 <code>ceil(log2 n)</code>；一百万账户的包含证明大约只有 20 个哈希。</p>
+<h2 id="公布根分发证明">公布根，分发证明</h2>
+<p>运营方对 <code>(R, h, total_liabilities)</code> 签名。每个用户拿到 <code>(balance, salt, user_id, sibling path)</code>，自己重算叶子、沿路径向上折叠，再与签名根比对。任何一个叶子变化，经过它的所有路径都会变化。</p>
+<p>这证明的是<strong>包含性</strong>：<strong>我的余额在这个承诺集合里</strong>。它本身不证明集合包含所有用户，也不证明公布的总数是真实求和。那是另外两个命题。</p>
+<h2 id="证明资产">证明资产</h2>
+<p>资产侧是另一套流程：</p>
+<ul>
+<li>公布持有储备的地址。</li>
+<li>每个地址用私钥对一条挑战消息签名，避免<strong>抄一份地址列表</strong>冒充所有权。</li>
+<li>在负债快照所用的同一个区块高度 <code>h</code> 读取余额。</li>
+</ul>
+<p>资产总和必须覆盖负债，但<strong>控制地址</strong>不等于<strong>资产无负担</strong>。已经贷出、作为抵押品、参与质押，或存放在第三方托管处的币，可能仍显示在交易所控制的链上地址里，但它们不是自由储备。链下法币和应收款通常不在多数 PoR 的范围内。</p>
+<h2 id="各方到底能验证什么">各方到底能验证什么</h2>
+<table>
+	<thead>
+			<tr>
+					<th>主体</th>
+					<th>可验证内容</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>用户</td>
+					<td>叶子哈希、Merkle 路径、签名根 → 自己的余额被包含</td>
+			</tr>
+			<tr>
+					<td>审计方</td>
+					<td>根、地址签名、数据库对账、总负债、账户类型完整性</td>
+			</tr>
+			<tr>
+					<td>公众</td>
+					<td>根签名、时间戳、地址控制权、资产与负债总额</td>
+			</tr>
+	</tbody>
+</table>
+<p>用户无法验证总额；公众无法验证<strong>没有账户被遗漏</strong>。这个缺口是结构性的。</p>
+<h2 id="por-会在哪里失效">PoR 会在哪里失效</h2>
+<ul>
+<li><strong>借储备 / 窗口粉饰</strong>：快照前借币、快照后归还。时点证明与资不抵债并不矛盾。</li>
+<li><strong>负债不完整</strong>：隐藏账户、未披露的负余额、衍生品敞口、待提现、内部做市账户。</li>
+<li><strong>资产有负担</strong>：已抵押或已贷出的资产仍然显示在链上。</li>
+<li><strong>时间错配</strong>：资产取高度 <code>h</code>，负债取另一个时间。</li>
+<li><strong>承诺构造薄弱</strong>：无盐 → 可枚举；无域分隔 → 可伪造证明；树形有歧义 → 重复叶子。</li>
+<li><strong>依赖审计方</strong>：鉴证（attestation）的可信度取决于审计范围和独立性。</li>
+<li><strong>证明过期</strong>：半年前的根说明不了今天。</li>
+</ul>
+<h2 id="更强的方案">更强的方案</h2>
+<p><strong>zk-PoR / 偿付能力证明</strong>。不公布每个叶子，而是用隐藏承诺（例如 Pedersen）对余额承诺，再给出零知识证明：所有被承诺的余额之和等于公布总额，且每个余额非负（区间证明）。这能隐藏个体余额，在某些设计中不再需要给每个用户发 Merkle 路径，并且把“总额”密码学地绑定住，而不是相信运营方自己算的加法。但完整性难题仍在：除非能检查数据库，否则任何证明都无法证明“某个账户没有被排除”。</p>
+<p><strong>持续证明</strong>。更频繁地更新签名根、在链上公开储备地址、随机抽查用户，能压缩窗口粉饰的时间窗，但不能消除它。</p>
+<h2 id="币安的-por-实践">币安的 PoR 实践</h2>
+<p>2022 年 11 月 FTX 崩盘后，币安是最早一批上线公开 PoR 页面的交易所，最初的版本只覆盖 BTC，用一棵普通 Merkle 树承诺用户余额。2023 年 2 月，币安把系统升级为 <strong>zk-SNARK 版本并开源</strong>，正是前面 zk-PoR 方案的落地：</p>
+<ul>
+<li><strong>负债侧</strong>：每个用户余额是一个叶子，登录后可拿到自己的 Merkle 路径并重算到公布根——标准的包含性证明。</li>
+<li><strong>总额侧</strong>：用 zk-SNARK 电路证明两件事——所有叶子之和等于公布的负债总额，且不存在负余额。这相当于用密码学锁住了&quot;总额&quot;和&quot;无负余额&quot;，不再依赖运营方自己算的加法。</li>
+<li><strong>资产侧</strong>：公布一批储备钱包地址，链上读取余额，按币种给出储备率（reserve ratio），宣称每种资产不低于 100%。</li>
+<li><strong>频率</strong>：每月更新一次快照，覆盖币种从最初的 BTC 扩展到几十种。</li>
+</ul>
+<p>但它也恰好落在本文列出的失效点上：</p>
+<ul>
+<li><strong>无独立审计</strong>：早期曾聘请 Mazars 出具鉴证报告，2022 年 12 月 Mazars 暂停全部加密客户业务后，PoR 变成纯自证。</li>
+<li><strong>范围有限</strong>：只覆盖用户表内资产，不包括公司自身的贷款、集团内部负债与法币偿付能力——<code>资产 ≥ 负债</code> 成立，推不出&quot;公司有偿付能力&quot;。</li>
+<li><strong>时点快照</strong>：月度快照之间的 30 天，窗口粉饰无法排除。</li>
+</ul>
+<p>币安的实践说明了 PoR 的真实边界：Merkle 包含证明和 zk-SNARK 总额证明是可靠的密码学部分，而账户完整性、资产是否自由、公司整体负债，仍然不在密码学覆盖范围内。</p>
+<h2 id="五分钟检查清单">五分钟检查清单</h2>
+<ol>
+<li>是否有带明确时间戳和区块高度的签名根？</li>
+<li>用拿到的盐和路径，你的叶子能否重算到该根？</li>
+<li>储备地址是否有签名？余额是否在同一个高度读取？</li>
+<li><code>总资产 ≥ 总负债</code> 是否成立？借来或抵押的资产是否被排除？</li>
+<li>审计报告是否写明了纳入范围的账户类型和资产类型？</li>
+<li>证明是否足够新，是否有公开的更新频率？</li>
+</ol>
+<hr>
+<p>PoR 是<strong>密码学包含证明</strong>加<strong>签名控制证明</strong>。密码学部分是可靠的部分；完整性和资产负担，仍然取决于流程、审计范围与信任。</p>
+]]></content:encoded></item></channel></rss>
